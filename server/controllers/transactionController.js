@@ -1,5 +1,6 @@
 import { pool } from '../config/db.js';
 import { AppError } from '../middlewares/errorHandler.js';
+import { finalizeDueAcceptancesForUser } from './messageController.js';
 import {
   createReviewSchema,
   createTransactionSchema,
@@ -217,7 +218,7 @@ async function syncTransactionToMessaging({
     }
   };
 
-  setTimeout(async () => {
+  const runSyncReply = async () => {
     try {
       if (type === 'offer') {
         const listed = Number(item.price || 0);
@@ -231,14 +232,16 @@ async function syncTransactionToMessaging({
             content: `Bien reçu ! Votre proposition de ${formatFCFA(offered)} FCFA pour « ${item.title} » a été envoyée, veuillez patienter un instant.`,
             nextStatus: null,
           });
-          const acceptTimer = setTimeout(async () => {
-            activeAutoAcceptTimers.delete(txId);
-            await pushSellerMessage({
-              content: `Parfait, votre offre de ${formatFCFA(offered)} FCFA pour « ${item.title} » est acceptée ! Vous allez être redirigé vers la page de paiement pour finaliser.`,
-              nextStatus: 'accepted',
-            });
-          }, CONCLUSION_ACCEPT_DELAY_MS);
-          activeAutoAcceptTimers.set(txId, acceptTimer);
+          if (!process.env.VERCEL) {
+            const acceptTimer = setTimeout(async () => {
+              activeAutoAcceptTimers.delete(txId);
+              await pushSellerMessage({
+                content: `Parfait, votre offre de ${formatFCFA(offered)} FCFA pour « ${item.title} » est acceptée ! Vous allez être redirigé vers la page de paiement pour finaliser.`,
+                nextStatus: 'accepted',
+              });
+            }, CONCLUSION_ACCEPT_DELAY_MS);
+            activeAutoAcceptTimers.set(txId, acceptTimer);
+          }
           return;
         }
 
@@ -260,17 +263,24 @@ async function syncTransactionToMessaging({
 
       if (type === 'buy') {
         if (isDemoSeller) {
-          await pushSellerMessage({
-            content: `Bonjour ! Parfait pour l’achat direct de « ${item.title} » à ${formatFCFA(finalPrice)} FCFA. Je confirme tout de suite !`,
-          });
-          const buyTimer = setTimeout(async () => {
-            activeAutoAcceptTimers.delete(txId);
+          if (process.env.VERCEL) {
             await pushSellerMessage({
-              content: `Votre demande d’achat pour « ${item.title} » est acceptée. Vous pouvez finaliser la commande !`,
+              content: `Votre demande d’achat pour « ${item.title} » (${formatFCFA(finalPrice)} FCFA) est acceptée. Vous pouvez finaliser la commande !`,
               nextStatus: 'accepted',
             });
-          }, DIRECT_BUY_DELAY_MS);
-          activeAutoAcceptTimers.set(txId, buyTimer);
+          } else {
+            await pushSellerMessage({
+              content: `Bonjour ! Parfait pour l’achat direct de « ${item.title} » à ${formatFCFA(finalPrice)} FCFA. Je confirme tout de suite !`,
+            });
+            const buyTimer = setTimeout(async () => {
+              activeAutoAcceptTimers.delete(txId);
+              await pushSellerMessage({
+                content: `Votre demande d’achat pour « ${item.title} » est acceptée. Vous pouvez finaliser la commande !`,
+                nextStatus: 'accepted',
+              });
+            }, DIRECT_BUY_DELAY_MS);
+            activeAutoAcceptTimers.set(txId, buyTimer);
+          }
         } else {
           await pushSellerMessage({
             content: `Bonjour ! Votre demande d’achat pour « ${item.title} » a bien été transmise à ${seller.name}.`,
@@ -285,7 +295,13 @@ async function syncTransactionToMessaging({
     } catch {
       // Silencieux en arrière-plan
     }
-  }, CONVERSATION_REPLY_DELAY_MS);
+  };
+
+  if (process.env.VERCEL) {
+    await runSyncReply();
+  } else {
+    setTimeout(runSyncReply, CONVERSATION_REPLY_DELAY_MS);
+  }
 
   return convId;
 }
@@ -475,6 +491,7 @@ export async function createTransaction(req, res, next) {
 export async function listMyTransactions(req, res, next) {
   try {
     const userId = req.user.id;
+    await finalizeDueAcceptancesForUser(userId);
     const [rows] = await pool.query(
       `SELECT t.*,
               i.title AS item_title, i.price AS item_price, i.transaction_type AS item_type,

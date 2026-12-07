@@ -7,6 +7,8 @@ import helmet from 'helmet';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from './config/env.js';
 import { testDbConnection } from './config/db.js';
+import { ensureDatabaseReady } from './database/autoInit.js';
+import { LOCAL_UPLOADS_DIR } from './services/uploadService.js';
 import healthRoutes from './routes/healthRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
@@ -29,13 +31,29 @@ const app = express();
 const server = http.createServer(app);
 
 const ALLOWED_ORIGINS = Array.from(
-  new Set([env.clientUrl, 'http://localhost:5173', 'http://127.0.0.1:5173'].filter(Boolean))
+  new Set(
+    [
+      env.clientUrl,
+      process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+      process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : '',
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+    ].filter(Boolean)
+  )
 );
 
-// Configuration de Socket.IO (prêt pour la messagerie et les notifications à l'étape 6)
+function isOriginAllowed(origin, callback) {
+  if (!origin) return callback(null, true);
+  if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+  if (process.env.VERCEL && origin.endsWith('.vercel.app')) return callback(null, true);
+  return callback(null, false);
+}
+
 const io = new SocketIOServer(server, {
   cors: {
-    origin: ALLOWED_ORIGINS,
+    origin: isOriginAllowed,
     methods: ['GET', 'POST'],
     credentials: true,
   },
@@ -46,23 +64,28 @@ app.set('io', io);
 // Middlewares de sécurité et parsing
 app.use(
   helmet({
-    // Autorise le chargement des images locales (/uploads) par le frontend React
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 );
 app.use(
   cors({
-    origin: ALLOWED_ORIGINS,
+    origin: isOriginAllowed,
     credentials: true,
   })
 );
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Dossier statique pour le stockage local de secours (quand Cloudinary n'est pas configuré)
+// Dossiers statiques (uploads locaux + /tmp Vercel + photos de démonstration)
+app.use('/uploads', express.static(LOCAL_UPLOADS_DIR));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-// Assets de démonstration locaux (disponibles même hors ligne pour le jury)
 app.use('/demo-assets', express.static(path.join(__dirname, 'assets', 'demo')));
+
+// Auto-initialisation MySQL (utile dès la première requête sur une base Cloud vide)
+app.use('/api', async (_req, _res, next) => {
+  await ensureDatabaseReady();
+  next();
+});
 
 // Routes API
 app.use('/api', healthRoutes);
@@ -78,19 +101,31 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/admin', adminRoutes);
 
-initSocketIO(io);
+const isDirectServerExecution =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (!process.env.VERCEL && isDirectServerExecution) {
+  initSocketIO(io);
+}
 
 // Gestion des erreurs
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-server.listen(env.port, async () => {
-  console.log(`\n[ReUse Server] Démarré sur http://localhost:${env.port}`);
-  const dbStatus = await testDbConnection();
-  if (dbStatus.connected) {
-    console.log('[MySQL] Connexion réussie à la base', env.db.name);
-  } else {
-    console.warn('[MySQL] Non connecté :', dbStatus.message);
-    console.warn('[MySQL] Importe server/database/schema.sql et vérifie server/.env');
-  }
-});
+if (!process.env.VERCEL && isDirectServerExecution) {
+  server.listen(env.port, async () => {
+    console.log(`\n[ReUse Server] Démarré sur http://localhost:${env.port}`);
+    await ensureDatabaseReady();
+    const dbStatus = await testDbConnection();
+    if (dbStatus.connected) {
+      console.log('[MySQL] Connexion réussie à la base', env.db.name);
+    } else {
+      console.warn('[MySQL] Non connecté :', dbStatus.message);
+      console.warn('[MySQL] Importe server/database/schema.sql et vérifie server/.env');
+    }
+  });
+}
+
+export { app, ensureDatabaseReady };
+export default app;

@@ -9,7 +9,9 @@ import { AppError } from '../middlewares/errorHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const LOCAL_UPLOADS_DIR = path.resolve(__dirname, '../uploads');
+export const LOCAL_UPLOADS_DIR = process.env.VERCEL
+  ? '/tmp/reuse-uploads'
+  : path.resolve(__dirname, '../uploads');
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_FILE_SIZE_BYTES = 3 * 1024 * 1024; // 3 Mo

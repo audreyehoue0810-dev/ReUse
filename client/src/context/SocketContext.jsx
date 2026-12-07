@@ -6,10 +6,10 @@ import { notificationService } from '../services/notificationService';
 
 const SocketContext = createContext(null);
 
-const SOCKET_ORIGIN = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(
-  /\/api\/?$/,
-  ''
-);
+const HAS_DEDICATED_SOCKET_BACKEND = Boolean(import.meta.env.DEV || import.meta.env.VITE_API_URL);
+const SOCKET_ORIGIN = (
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000/api' : '')
+).replace(/\/api\/?$/, '');
 
 export function SocketProvider({ children }) {
   const { isAuthenticated } = useAuth();
@@ -42,7 +42,7 @@ export function SocketProvider({ children }) {
   }, [refreshUnreadCounts]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !HAS_DEDICATED_SOCKET_BACKEND || !SOCKET_ORIGIN) {
       setSocket(null);
       return;
     }

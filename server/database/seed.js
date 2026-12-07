@@ -1,3 +1,5 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
 
@@ -879,7 +881,7 @@ const DEMO_ITEMS = [
   },
 ];
 
-async function runSeed() {
+export async function seedDemoData() {
   for (const cat of DEMO_CATEGORIES) {
     await pool.query(
       'INSERT IGNORE INTO categories (name, slug, icon_name) VALUES (?, ?, ?)',
@@ -1090,10 +1092,18 @@ async function runSeed() {
   }
 
   console.log(`[Seed ReUse] Terminé : ${insertedCount} nouvelle(s) annonce(s) ajoutée(s) (${DEMO_ITEMS.length} configurées au total).`);
-  process.exit(0);
+  return insertedCount;
 }
 
-runSeed().catch((err) => {
-  console.error('[Seed ReUse] Erreur :', err.message);
-  process.exit(1);
-});
+const isDirectExecution =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectExecution) {
+  seedDemoData()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error('[Seed ReUse] Erreur :', err.message);
+      process.exit(1);
+    });
+}

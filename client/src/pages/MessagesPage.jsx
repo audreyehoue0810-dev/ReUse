@@ -465,15 +465,13 @@ export default function MessagesPage() {
                     }`}
                   >
                     {conv.partner_avatar ? (
-                      <div className="inline-flex items-center justify-center rounded-2xl overflow-hidden bg-reuse-surface border border-reuse-border shrink-0">
-                        <img
-                          src={resolveMediaUrl(conv.partner_avatar)}
-                          alt={conv.partner_name}
-                          className="block w-auto h-auto max-w-[48px] max-h-[48px] object-contain"
-                        />
-                      </div>
+                      <img
+                        src={resolveMediaUrl(conv.partner_avatar)}
+                        alt={conv.partner_name}
+                        className="w-11 h-11 rounded-full object-cover border border-reuse-border shrink-0"
+                      />
                     ) : (
-                      <div className="w-11 h-11 rounded-2xl bg-reuse-olive text-reuse-lime flex items-center justify-center font-bold shrink-0">
+                      <div className="w-11 h-11 rounded-full bg-reuse-olive text-reuse-lime flex items-center justify-center font-bold shrink-0">
                         {(conv.partner_name || 'U')[0].toUpperCase()}
                       </div>
                     )}

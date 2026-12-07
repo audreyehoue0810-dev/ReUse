@@ -713,6 +713,71 @@ export async function listConversations(req, res, next) {
 }
 
 /**
+ * Pour l'environnement serverless (Vercel), finalise une offre en attente dont le vendeur démo
+ * a déjà répondu « veuillez patienter » il y a >= 9 secondes.
+ */
+export async function finalizeDueAcceptancesForUser(userId) {
+  try {
+    const [pendingRows] = await pool.query(
+      `SELECT t.id AS tx_id, t.item_id, t.buyer_id, t.seller_id, t.proposed_price,
+              i.title AS item_title, i.status AS item_status,
+              s.name AS seller_name, s.email AS seller_email,
+              c.id AS conv_id
+       FROM transactions t
+       JOIN items i ON i.id = t.item_id
+       JOIN users s ON s.id = t.seller_id
+       JOIN conversations c ON c.item_id = t.item_id
+         AND ((c.user1_id = t.buyer_id AND c.user2_id = t.seller_id) OR (c.user1_id = t.seller_id AND c.user2_id = t.buyer_id))
+       WHERE t.buyer_id = ? AND t.status = 'pending' AND i.status = 'available'`,
+      [userId]
+    );
+
+    for (const row of pendingRows) {
+      if (!isDemoAccountEmail(row.seller_email)) continue;
+
+      const [[lastBot]] = await pool.query(
+        `SELECT content, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_sec
+         FROM messages
+         WHERE conversation_id = ? AND is_assistant = 1
+         ORDER BY id DESC LIMIT 1`,
+        [row.conv_id]
+      );
+
+      if (!lastBot || !/veuillez patienter/i.test(lastBot.content || '') || Number(lastBot.age_sec) < 9) {
+        continue;
+      }
+
+      const [upd] = await pool.query(
+        "UPDATE transactions SET status = 'accepted' WHERE id = ? AND status = 'pending'",
+        [row.tx_id]
+      );
+      if (upd.affectedRows === 0) continue;
+
+      const acceptedMsg = `Parfait, votre offre de ${formatFCFA(row.proposed_price)} FCFA pour « ${row.item_title} » est acceptée ! Vous allez être redirigé vers la page de paiement pour finaliser.`;
+      await pool.query(
+        'INSERT INTO messages (conversation_id, sender_id, content, is_assistant) VALUES (?, ?, ?, 1)',
+        [row.conv_id, row.seller_id, acceptedMsg]
+      );
+      await pool.query('UPDATE conversations SET last_message_at = NOW() WHERE id = ?', [
+        row.conv_id,
+      ]);
+      await pool.query(
+        `INSERT INTO notifications (user_id, type, title, content, link)
+         VALUES (?, 'transaction', ?, ?, ?)`,
+        [
+          row.buyer_id,
+          `Offre acceptée (${row.seller_name})`,
+          acceptedMsg.slice(0, 120),
+          `/checkout/${row.tx_id}`,
+        ]
+      );
+    }
+  } catch {
+    // Non bloquant
+  }
+}
+
+/**
  * GET /api/messages/conversations/:id
  * Récupère les messages d'une conversation, marque les messages reçus comme lus,
  * et renvoie aussi l'éventuelle négociation en cours sur l'article lié.
@@ -733,6 +798,8 @@ export async function getConversationMessages(req, res, next) {
     }
 
     const conv = convs[0];
+
+    await finalizeDueAcceptancesForUser(req.user.id);
 
     await pool.query(
       'UPDATE messages SET is_read = 1 WHERE conversation_id = ? AND sender_id != ? AND is_read = 0',
@@ -1010,7 +1077,7 @@ export async function sendMessage(req, res, next) {
         }
       };
 
-      setTimeout(async () => {
+      const runAssistantReply = async () => {
         try {
           await emitSellerAssistantTurn({
             msgText: replyContent,
@@ -1021,20 +1088,49 @@ export async function sendMessage(req, res, next) {
         } catch {
           // Silencieux en arrière-plan
         }
-      }, 1100);
+      };
 
-      // Si les deux parties viennent de tomber d'accord en fin de négociation -> validation après 30 secondes
+      // En serverless (Vercel), il faut écrire la réponse vendeur avant la fin de la requête HTTP
+      if (process.env.VERCEL) {
+        await new Promise((r) => setTimeout(r, 700));
+        await runAssistantReply();
+      } else {
+        setTimeout(runAssistantReply, 1100);
+      }
+
+      // Si les deux parties viennent de tomber d'accord en fin de négociation -> validation après 10 secondes
       if (
         isDemoRecipient &&
         conv.item_id &&
         conv.item_type === 'sale' &&
         scheduleAcceptanceAmount !== null
       ) {
-        if (pendingAcceptanceTimers.has(convId)) {
-          clearTimeout(pendingAcceptanceTimers.get(convId).timer);
-        }
+        if (process.env.VERCEL) {
+          // Crée ou met à jour l'offre en 'pending' immédiatement pour que le polling la valide à t >= 10s
+          const [existingTx] = await pool.query(
+            `SELECT id, status FROM transactions
+             WHERE item_id = ? AND buyer_id = ? AND seller_id = ? AND status IN ('pending', 'accepted')
+             ORDER BY id DESC LIMIT 1`,
+            [conv.item_id, req.user.id, recipient.id]
+          );
+          if (existingTx.length > 0 && existingTx[0].status === 'pending') {
+            await pool.query(
+              `UPDATE transactions SET type = 'offer', proposed_price = ?, updated_at = NOW() WHERE id = ?`,
+              [scheduleAcceptanceAmount, existingTx[0].id]
+            );
+          } else if (existingTx.length === 0) {
+            await pool.query(
+              `INSERT INTO transactions (item_id, buyer_id, seller_id, type, proposed_price, message, status)
+               VALUES (?, ?, ?, 'offer', ?, 'Accord en cours de validation en messagerie.', 'pending')`,
+              [conv.item_id, req.user.id, recipient.id, scheduleAcceptanceAmount]
+            );
+          }
+        } else {
+          if (pendingAcceptanceTimers.has(convId)) {
+            clearTimeout(pendingAcceptanceTimers.get(convId).timer);
+          }
 
-        const acceptTimer = setTimeout(async () => {
+          const acceptTimer = setTimeout(async () => {
           pendingAcceptanceTimers.delete(convId);
           try {
             const [itemNow] = await pool.query('SELECT status FROM items WHERE id = ? LIMIT 1', [
@@ -1094,6 +1190,7 @@ export async function sendMessage(req, res, next) {
           timer: acceptTimer,
           amount: scheduleAcceptanceAmount,
         });
+        }
       }
     }
 

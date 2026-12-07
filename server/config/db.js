@@ -2,8 +2,7 @@ import mysql from 'mysql2/promise';
 import { env } from './env.js';
 
 /**
- * Pool de connexions MySQL réutilisable.
- * L'utilisation d'un pool évite d'ouvrir/fermer une connexion à chaque requête HTTP.
+ * Pool de connexions MySQL réutilisable (compatible MySQL local et bases Cloud SSL).
  */
 export const pool = mysql.createPool({
   host: env.db.host,
@@ -11,6 +10,7 @@ export const pool = mysql.createPool({
   user: env.db.user,
   password: env.db.password,
   database: env.db.name,
+  ...(env.db.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
@@ -18,7 +18,7 @@ export const pool = mysql.createPool({
 });
 
 /**
- * Vérifie que la connexion à MySQL est opérationnelle au démarrage.
+ * Vérifie que la connexion à MySQL est opérationnelle.
  */
 export async function testDbConnection() {
   try {
