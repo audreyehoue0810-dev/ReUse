@@ -159,12 +159,20 @@ const TABLE_STATEMENTS = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
+const UPLOADED_FILES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS uploaded_files (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  storage_key VARCHAR(255) NOT NULL UNIQUE,
+  mime_type VARCHAR(100) NOT NULL,
+  data MEDIUMBLOB NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
+
 let initPromise = null;
 let initializedOk = false;
 
 /**
  * Initialise automatiquement le schéma MySQL et les données démo si la base cloud est vide.
- * Idempotent et mis en cache après succès.
+ * S'assure également que la table uploaded_files existe même sur une base déjà initialisée.
  */
 export async function ensureDatabaseReady() {
   if (initializedOk) return true;
@@ -178,6 +186,8 @@ export async function ensureDatabaseReady() {
           await pool.query(stmt);
         }
       }
+
+      await pool.query(UPLOADED_FILES_TABLE_SQL);
 
       const [[userCount]] = await pool.query('SELECT COUNT(*) AS cnt FROM users');
       if (Number(userCount?.cnt || 0) === 0) {

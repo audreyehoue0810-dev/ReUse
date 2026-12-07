@@ -4,6 +4,7 @@ import { MapPin, Star, Package, Settings, Calendar, Shield, Flag, MessageSquare,
 import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/authService';
 import { resolveMediaUrl } from '../utils/mediaUrl';
+import { compressImageFile } from '../utils/compressImage';
 import Card from '../components/ui/Card';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
@@ -73,20 +74,22 @@ export default function ProfilePage() {
   }
 
   async function handleAvatarUpload(e) {
-    const file = e.target.files?.[0];
+    const rawFile = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!rawFile) return;
     setAvatarFeedback({ type: '', text: '' });
 
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(rawFile.type)) {
       return setAvatarFeedback({ type: 'error', text: 'Format invalide : JPG, PNG ou WebP uniquement.' });
-    }
-    if (file.size > 3 * 1024 * 1024) {
-      return setAvatarFeedback({ type: 'error', text: 'Image trop lourde (3 Mo maximum).' });
     }
 
     setUploadingAvatar(true);
     try {
+      const file = await compressImageFile(rawFile, { maxDimension: 900, quality: 0.85 });
+      if (file.size > 4 * 1024 * 1024) {
+        setUploadingAvatar(false);
+        return setAvatarFeedback({ type: 'error', text: 'Image trop lourde (4 Mo maximum).' });
+      }
       const data = await authService.updateAvatar(file);
       setUser(data.user);
       setProfile((prev) => (prev ? { ...prev, avatar_url: data.user.avatar_url } : prev));

@@ -21,6 +21,7 @@ import { useSocket } from '../context/SocketContext';
 import { messageService } from '../services/messageService';
 import { transactionService } from '../services/transactionService';
 import { resolveMediaUrl } from '../utils/mediaUrl';
+import { compressImageFile } from '../utils/compressImage';
 import { formatPrice } from '../utils/itemLabels';
 import Card from '../components/ui/Card';
 import Badge from '../components/ui/Badge';
@@ -262,11 +263,13 @@ export default function MessagesPage() {
     };
   }, [imagePreview]);
 
-  function handleSelectImage(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setSendError('La photo ne doit pas dépasser 3 Mo.');
+  async function handleSelectImage(e) {
+    const rawFile = e.target.files?.[0];
+    e.target.value = '';
+    if (!rawFile) return;
+    const file = await compressImageFile(rawFile);
+    if (file.size > 4 * 1024 * 1024) {
+      setSendError('La photo ne doit pas dépasser 4 Mo.');
       return;
     }
     if (imagePreview) URL.revokeObjectURL(imagePreview);

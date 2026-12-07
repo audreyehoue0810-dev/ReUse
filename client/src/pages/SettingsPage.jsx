@@ -3,6 +3,7 @@ import { Camera, Save, Lock, UserCheck, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/authService';
 import { resolveMediaUrl } from '../utils/mediaUrl';
+import { compressImageFile } from '../utils/compressImage';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
 import Button from '../components/ui/Button';
@@ -61,31 +62,33 @@ export default function SettingsPage() {
   }
 
   async function handleAvatarChange(e) {
-    const file = e.target.files?.[0];
+    const rawFile = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!rawFile) return;
 
     setAvatarFeedback({ type: '', text: '' });
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(rawFile.type)) {
       return setAvatarFeedback({
         type: 'error',
         text: 'Format invalide : utilise JPG, PNG ou WebP.',
       });
     }
-    if (file.size > 3 * 1024 * 1024) {
-      return setAvatarFeedback({
-        type: 'error',
-        text: 'Image trop lourde (maximum 3 Mo).',
-      });
-    }
 
     setUploadingAvatar(true);
     try {
+      const file = await compressImageFile(rawFile, { maxDimension: 900, quality: 0.85 });
+      if (file.size > 4 * 1024 * 1024) {
+        setUploadingAvatar(false);
+        return setAvatarFeedback({
+          type: 'error',
+          text: 'Image trop lourde (maximum 4 Mo).',
+        });
+      }
       const data = await authService.updateAvatar(file);
       setUser(data.user);
       setAvatarFeedback({
         type: 'success',
-        text: `${data.message} (${data.storage === 'cloudinary' ? 'Cloudinary' : 'stockage local dev'})`,
+        text: data.message,
       });
     } catch (err) {
       setAvatarFeedback({

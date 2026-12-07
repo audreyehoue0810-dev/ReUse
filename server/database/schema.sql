@@ -175,6 +175,15 @@ CREATE TABLE IF NOT EXISTS reports (
   CONSTRAINT fk_rep_reporter FOREIGN KEY (reporter_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- 12. Stockage binaire persistant des images uploadées (utile en serverless Vercel sans Cloudinary)
+CREATE TABLE IF NOT EXISTS uploaded_files (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  storage_key VARCHAR(255) NOT NULL UNIQUE,
+  mime_type VARCHAR(100) NOT NULL,
+  data MEDIUMBLOB NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 -- Données initiales : Catégories de base
 INSERT IGNORE INTO categories (name, slug, icon_name) VALUES
   ('Électronique', 'electronique', 'Laptop'),

@@ -8,7 +8,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { env } from './config/env.js';
 import { testDbConnection } from './config/db.js';
 import { ensureDatabaseReady } from './database/autoInit.js';
-import { LOCAL_UPLOADS_DIR } from './services/uploadService.js';
+import { getUploadedImageFromDb, LOCAL_UPLOADS_DIR } from './services/uploadService.js';
 import healthRoutes from './routes/healthRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
@@ -76,9 +76,26 @@ app.use(
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Dossiers statiques (uploads locaux + /tmp Vercel + photos de démonstration)
+// Dossiers statiques (uploads locaux + /tmp Vercel + photos stockées en base MySQL + photos de démonstration)
 app.use('/uploads', express.static(LOCAL_UPLOADS_DIR));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.get('/uploads/:folder/:filename', async (req, res, next) => {
+  try {
+    const folder = String(req.params.folder || '').replace(/[^a-z0-9_-]/gi, '');
+    const filename = String(req.params.filename || '').replace(/[^a-z0-9._-]/gi, '');
+    if (!folder || !filename) return next();
+
+    await ensureDatabaseReady();
+    const record = await getUploadedImageFromDb(`${folder}/${filename}`);
+    if (!record) return next();
+
+    res.setHeader('Content-Type', record.mime_type || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.send(record.data);
+  } catch (err) {
+    return next(err);
+  }
+});
 app.use('/demo-assets', express.static(path.join(__dirname, 'assets', 'demo')));
 
 // Auto-initialisation MySQL (utile dès la première requête sur une base Cloud vide)

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ImagePlus, X, MapPin, Save, Sparkles } from 'lucide-react';
 import { itemService } from '../services/itemService';
 import { resolveMediaUrl } from '../utils/mediaUrl';
+import { compressImageFile } from '../utils/compressImage';
 import LocationPickerMap from '../components/listings/LocationPickerMap';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
@@ -95,8 +96,9 @@ export default function PublishItemPage() {
     };
   }, [newPreviews]);
 
-  function handleSelectFiles(e) {
+  async function handleSelectFiles(e) {
     const selected = Array.from(e.target.files || []);
+    e.target.value = '';
     const totalCount = existingImages.length + newFiles.length + selected.length;
     if (totalCount > 5) {
       setError('Tu peux ajouter au maximum 5 photos par annonce.');
@@ -105,13 +107,14 @@ export default function PublishItemPage() {
 
     const validFiles = [];
     const previews = [];
-    for (const file of selected) {
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    for (const rawFile of selected) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(rawFile.type)) {
         setError('Formats acceptés : JPG, PNG ou WebP.');
         continue;
       }
-      if (file.size > 3 * 1024 * 1024) {
-        setError('Chaque photo doit faire moins de 3 Mo.');
+      const file = await compressImageFile(rawFile);
+      if (file.size > 4 * 1024 * 1024) {
+        setError('Chaque photo doit faire moins de 4 Mo.');
         continue;
       }
       validFiles.push(file);

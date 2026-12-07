@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import { env } from '../config/env.js';
+import { pool } from '../config/db.js';
 import { AppError } from '../middlewares/errorHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -14,7 +15,7 @@ export const LOCAL_UPLOADS_DIR = process.env.VERCEL
   : path.resolve(__dirname, '../uploads');
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const MAX_FILE_SIZE_BYTES = 3 * 1024 * 1024; // 3 Mo
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 Mo
 
 export function isCloudinaryConfigured() {
   return Boolean(
@@ -45,7 +46,8 @@ export const uploadImage = multer({
 });
 
 /**
- * Enregistre un fichier image sur Cloudinary si configuré, sinon dans server/uploads/ (mode local).
+ * Enregistre une image sur Cloudinary si configuré, sinon de manière persistante en MySQL (uploaded_files)
+ * avec copie locale en développement. Ainsi, les photos restent visibles sur Vercel serverless.
  */
 export async function saveUploadedImage(file, folder = 'avatars') {
   if (!file || !file.buffer) {
@@ -74,30 +76,52 @@ export async function saveUploadedImage(file, folder = 'avatars') {
     };
   }
 
-  // Fallback local sécurisé en développement lorsque Cloudinary n'est pas encore renseigné
-  const targetDir = path.join(LOCAL_UPLOADS_DIR, folder);
-  await fs.mkdir(targetDir, { recursive: true });
-
   const extMap = {
     'image/jpeg': '.jpg',
     'image/png': '.png',
     'image/webp': '.webp',
   };
   const ext = extMap[file.mimetype] || '.jpg';
+  const safeFolder = String(folder).replace(/[^a-z0-9_-]/gi, '');
   const filename = `${crypto.randomUUID()}${ext}`;
-  const fullPath = path.join(targetDir, filename);
+  const storageKey = `${safeFolder}/${filename}`;
 
-  await fs.writeFile(fullPath, file.buffer);
+  // Enregistre l'image de manière persistante dans MySQL pour tous les conteneurs Vercel
+  try {
+    await pool.query(
+      'INSERT INTO uploaded_files (storage_key, mime_type, data) VALUES (?, ?, ?)',
+      [storageKey, file.mimetype || 'image/jpeg', file.buffer]
+    );
+  } catch {
+    // Fallback fichier si la table n'était pas accessible
+  }
+
+  if (!process.env.VERCEL) {
+    const targetDir = path.join(LOCAL_UPLOADS_DIR, safeFolder);
+    await fs.mkdir(targetDir, { recursive: true });
+    await fs.writeFile(path.join(targetDir, filename), file.buffer);
+  }
 
   return {
-    url: `/uploads/${folder}/${filename}`,
+    url: `/uploads/${storageKey}`,
     publicId: null,
-    storage: 'local',
+    storage: process.env.VERCEL ? 'database' : 'local',
   };
 }
 
 /**
- * Supprime une image précédemment stockée (Cloudinary ou disque local).
+ * Lit une image stockée en base MySQL lorsque le fichier n'est pas sur disque.
+ */
+export async function getUploadedImageFromDb(storageKey) {
+  const [rows] = await pool.query(
+    'SELECT mime_type, data FROM uploaded_files WHERE storage_key = ? LIMIT 1',
+    [storageKey]
+  );
+  return rows[0] || null;
+}
+
+/**
+ * Supprime une image précédemment stockée (Cloudinary, base MySQL ou disque local).
  */
 export async function deleteUploadedImage(imageUrl, publicId = null) {
   try {
@@ -108,8 +132,9 @@ export async function deleteUploadedImage(imageUrl, publicId = null) {
 
     if (imageUrl && imageUrl.startsWith('/uploads/')) {
       const relative = imageUrl.replace(/^\/uploads\//, '');
+      await pool.query('DELETE FROM uploaded_files WHERE storage_key = ?', [relative]).catch(() => {});
+
       const fullPath = path.resolve(LOCAL_UPLOADS_DIR, relative);
-      // Sécurité anti path-traversal : on vérifie que le chemin reste dans LOCAL_UPLOADS_DIR
       if (fullPath.startsWith(LOCAL_UPLOADS_DIR)) {
         await fs.unlink(fullPath).catch(() => {});
       }

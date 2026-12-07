@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Mail, Lock, User, MapPin, ArrowRight, Camera, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/authService';
+import { compressImageFile } from '../utils/compressImage';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
 import Button from '../components/ui/Button';
@@ -38,15 +39,16 @@ export default function RegisterPage() {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   }
 
-  function handleAvatarSelect(e) {
-    const file = e.target.files?.[0];
+  async function handleAvatarSelect(e) {
+    const rawFile = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!rawFile) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(rawFile.type)) {
       return setError('Photo de profil : format JPG, PNG ou WebP uniquement.');
     }
-    if (file.size > 3 * 1024 * 1024) {
-      return setError('Photo de profil : 3 Mo maximum.');
+    const file = await compressImageFile(rawFile, { maxDimension: 900, quality: 0.85 });
+    if (file.size > 4 * 1024 * 1024) {
+      return setError('Photo de profil : 4 Mo maximum.');
     }
     if (avatarPreview) URL.revokeObjectURL(avatarPreview);
     setError('');
